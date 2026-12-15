@@ -77,22 +77,7 @@ def get_routes(origin, destination):
     return data["routes"]
 
 
-def get_weather(coordinate, arrival_datetime):
-    lon, lat = coordinate
-    response = requests.get(
-        "https://api.open-meteo.com/v1/forecast",
-        params={
-            "latitude": lat,
-            "longitude": lon,
-            "hourly": "precipitation,rain,snowfall,wind_speed_10m",
-            "wind_speed_unit": "mph",
-            "forecast_days": 3,
-            "timezone": "UTC",
-        },
-        timeout=20,
-    )
-    response.raise_for_status()
-    hourly = response.json().get("hourly", {})
+def _weather_from_hourly(hourly, arrival_datetime):
     times = hourly.get("time", [])
     if not times:
         raise ValueError("Weather forecast is unavailable for this checkpoint.")
@@ -109,3 +94,41 @@ def get_weather(coordinate, arrival_datetime):
         "snow_in_per_hour": float(snow_cm) / 2.54,
         "forecast_time_utc": times[index],
     }
+
+
+def get_weather_batch(coordinates, arrival_datetimes):
+    """Fetch forecasts for multiple checkpoints in one request per small batch."""
+    results = []
+    batch_size = 20
+    for start in range(0, len(coordinates), batch_size):
+        batch_coordinates = coordinates[start:start + batch_size]
+        batch_times = arrival_datetimes[start:start + batch_size]
+        latitudes = ",".join(str(point[1]) for point in batch_coordinates)
+        longitudes = ",".join(str(point[0]) for point in batch_coordinates)
+        response = requests.get(
+            "https://api.open-meteo.com/v1/forecast",
+            params={
+                "latitude": latitudes,
+                "longitude": longitudes,
+                "hourly": "precipitation,rain,snowfall,wind_speed_10m",
+                "wind_speed_unit": "mph",
+                "forecast_days": 3,
+                "timezone": "UTC",
+            },
+            timeout=30,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        # Open-Meteo returns an object for one location and a list for multiple locations.
+        forecasts = payload if isinstance(payload, list) else [payload]
+        if len(forecasts) != len(batch_coordinates):
+            raise ValueError("Weather provider returned an unexpected number of checkpoint forecasts.")
+        results.extend(
+            _weather_from_hourly(forecast.get("hourly", {}), arrival)
+            for forecast, arrival in zip(forecasts, batch_times)
+        )
+    return results
+
+
+def get_weather(coordinate, arrival_datetime):
+    return get_weather_batch([coordinate], [arrival_datetime])[0]
