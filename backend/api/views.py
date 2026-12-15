@@ -4,7 +4,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from .risk import assess_checkpoint, summarize_route, recommend_route
-from .services import get_routes, get_weather, sample_route_coordinates
+from .services import get_routes, get_weather_batch, sample_route_coordinates
 
 
 @api_view(["GET"])
@@ -47,11 +47,17 @@ def calculate_routes(request):
             duration_hours = duration_seconds / 3600
             points = sample_route_coordinates(geometry, interval)
             checkpoints = []
-
+            checkpoint_etas = []
             for point in points:
                 fraction = min(1.0, point["distance_miles"] / distance_miles) if distance_miles else 0
-                eta = departure + timedelta(seconds=duration_seconds * fraction)
-                weather = get_weather(point["coordinate"], eta)
+                checkpoint_etas.append(departure + timedelta(seconds=duration_seconds * fraction))
+
+            # Fetch weather for many checkpoints together instead of making one request per point.
+            weather_results = get_weather_batch(
+                [point["coordinate"] for point in points],
+                checkpoint_etas,
+            )
+            for point, eta, weather in zip(points, checkpoint_etas, weather_results):
                 risk = assess_checkpoint(weather, load_weight)
                 checkpoints.append({
                     "distance_miles": point["distance_miles"],
