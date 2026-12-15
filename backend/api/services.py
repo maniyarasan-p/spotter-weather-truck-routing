@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import requests
 
 HEADERS = {"User-Agent": "SpotterTruckRoutingAssessment/1.0 (educational project)"}
-OSRM_BASE = "https://router.project-osrm.org"
+GRAPHHOPPER_URL = "https://graphhopper.com/api/1/route"
 WEATHERAPI_URL = "https://api.weatherapi.com/v1/forecast.json"
 
 
@@ -64,20 +64,47 @@ def sample_route_coordinates(coordinates, interval_miles):
 
 
 def get_routes(origin, destination):
+    """Return up to three alternative routes from GraphHopper."""
+    api_key = os.environ.get("GRAPHHOPPER_API_KEY")
+    if not api_key:
+        raise ValueError("Routing service is not configured. Add GRAPHHOPPER_API_KEY in the backend environment.")
     start = geocode_place(origin)
     end = geocode_place(destination)
-    url = f"{OSRM_BASE}/route/v1/driving/{start[0]},{start[1]};{end[0]},{end[1]}"
-    response = requests.get(
-        url,
-        params={"overview": "full", "geometries": "geojson", "alternatives": 3, "steps": "false"},
-        timeout=30,
-    )
-    response.raise_for_status()
-    data = response.json()
-    if data.get("code") != "Ok" or not data.get("routes"):
+    params = [
+        ("point", f"{start[1]},{start[0]}"),
+        ("point", f"{end[1]},{end[0]}"),
+        ("profile", "car"),
+        ("algorithm", "alternative_route"),
+        ("alternative_route.max_paths", "3"),
+        ("points_encoded", "false"),
+        ("instructions", "false"),
+        ("key", api_key),
+    ]
+    try:
+        response = requests.get(GRAPHHOPPER_URL, params=params, timeout=45)
+    except requests.RequestException:
+        raise RuntimeError("Could not connect to the routing service. Please try again later.") from None
+    if not response.ok:
+        raise RuntimeError(f"Routing service request failed (HTTP {response.status_code}). Check the API key or service quota.")
+    payload = response.json()
+    if payload.get("message"):
+        raise RuntimeError("Routing service could not calculate this journey. Check the locations and API plan.")
+    paths = payload.get("paths", [])
+    if not paths:
         raise ValueError("The routing service could not find a drivable route.")
-    return data["routes"]
-
+    routes = []
+    for path in paths[:3]:
+        coordinates = path.get("points", {}).get("coordinates", [])
+        if not coordinates:
+            continue
+        routes.append({
+            "geometry": {"coordinates": [[point[0], point[1]] for point in coordinates]},
+            "distance": float(path.get("distance", 0)),
+            "duration": float(path.get("time", 0)) / 1000,
+        })
+    if not routes:
+        raise ValueError("The routing service returned routes without usable map geometry.")
+    return routes
 
 def _weather_from_payload(payload, arrival_datetime):
     hourly_records = [
