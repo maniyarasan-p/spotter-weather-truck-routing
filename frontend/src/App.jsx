@@ -135,13 +135,20 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...form, departure_datetime: new Date(form.departure_datetime).toISOString(), load_weight_lb: Number(form.load_weight_lb), checkpoint_interval_miles: Number(form.checkpoint_interval_miles) })
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error([data.error || "Route calculation failed.", data.detail ? `Backend detail: ${data.detail}` : ""].filter(Boolean).join(" — "));
+      const responseText = await response.text();
+      let data;
+      try {
+        data = responseText ? JSON.parse(responseText) : {};
+      } catch {
+        const preview = responseText.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 180);
+        throw new Error(`Backend returned a non-JSON response (HTTP ${response.status}). ${preview || "The response was empty."}`);
+      }
+      if (!response.ok) throw new Error([data.error || `Route calculation failed (HTTP ${response.status}).`, data.detail ? `Backend detail: ${data.detail}` : ""].filter(Boolean).join(" — "));
       setRoutes(data.routes || []);
       setSelectedId(data.recommended_route_id || data.routes?.[0]?.route_id || "");
       if (!data.routes?.length) setError("No routes were returned by the routing provider.");
     } catch (err) {
-      setError(err.message + " Check that the backend service is deployed and VITE_API_BASE_URL is set correctly.");
+      setError(`${err.message} Backend URL: ${API_BASE}. If this is a 5xx response, check the backend service logs in Render.`);
     } finally { setLoading(false); }
   }
 
