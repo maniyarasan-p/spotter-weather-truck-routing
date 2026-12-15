@@ -56,7 +56,7 @@ export default function App() {
       const response = await fetch(`${API_BASE}/api/routes/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, load_weight_lb: Number(form.load_weight_lb), checkpoint_interval_miles: Number(form.checkpoint_interval_miles) })
+        body: JSON.stringify({ ...form, departure_datetime: new Date(form.departure_datetime).toISOString(), load_weight_lb: Number(form.load_weight_lb), checkpoint_interval_miles: Number(form.checkpoint_interval_miles) })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Route calculation failed.");
