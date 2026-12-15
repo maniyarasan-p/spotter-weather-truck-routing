@@ -76,6 +76,9 @@ def get_routes(origin, destination):
         ("profile", "car"),
         ("algorithm", "alternative_route"),
         ("alternative_route.max_paths", "3"),
+        # Slightly relax route similarity/length limits to help find a third option.
+        ("alternative_route.max_weight_factor", "1.8"),
+        ("alternative_route.max_share_factor", "0.8"),
         ("points_encoded", "false"),
         ("instructions", "false"),
         ("key", api_key),
