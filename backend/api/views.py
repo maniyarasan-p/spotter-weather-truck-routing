@@ -52,12 +52,19 @@ def calculate_routes(request):
                 fraction = min(1.0, point["distance_miles"] / distance_miles) if distance_miles else 0
                 checkpoint_etas.append(departure + timedelta(seconds=duration_seconds * fraction))
 
-            # Fetch weather for many checkpoints together instead of making one request per point.
-            weather_results = get_weather_batch(
-                [point["coordinate"] for point in points],
-                checkpoint_etas,
+            # Limit provider usage: fetch forecasts at start, midpoint, and end of each route.
+            # Each checkpoint reuses the geographically nearest representative forecast.
+            representative_indices = sorted(set([0, len(points) // 2, len(points) - 1])) if points else []
+            representative_weather = get_weather_batch(
+                [points[i]["coordinate"] for i in representative_indices],
+                [checkpoint_etas[i] for i in representative_indices],
             )
-            for point, eta, weather in zip(points, checkpoint_etas, weather_results):
+            for point, eta in zip(points, checkpoint_etas):
+                nearest_position = min(
+                    range(len(representative_indices)),
+                    key=lambda j: abs(points[representative_indices[j]]["distance_miles"] - point["distance_miles"]),
+                )
+                weather = representative_weather[nearest_position]
                 risk = assess_checkpoint(weather, load_weight)
                 checkpoints.append({
                     "distance_miles": point["distance_miles"],
@@ -96,7 +103,7 @@ def calculate_routes(request):
             "routes": route_results,
             "recommended_route_id": best_id,
             "route_count": len(route_results),
-            "notice": "The public routing service may return fewer than three alternatives. Forecast data is limited by the weather provider's available forecast horizon.",
+            "notice": "Weather is sampled at up to three representative points per route (start, midpoint, end) to respect public provider limits; each checkpoint uses its nearest sample. The public routing service may return fewer than three alternatives, and forecast data is limited by the provider's available horizon.",
         })
     except ValueError as exc:
         return Response({"error": str(exc)}, status=400)
