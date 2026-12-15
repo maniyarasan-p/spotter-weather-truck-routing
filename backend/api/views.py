@@ -29,6 +29,12 @@ def calculate_routes(request):
 
     if not origin or not destination or not departure_text:
         return Response({"error": "Origin, destination, and departure date/time are required."}, status=400)
+    if len(origin) > 200 or len(destination) > 200:
+        return Response({"error": "Please keep each location under 200 characters."}, status=400)
+    if origin.casefold() == destination.casefold():
+        return Response({"error": "Origin and destination must be different places."}, status=400)
+    if not math.isfinite(load_weight) or not math.isfinite(interval):
+        return Response({"error": "Load weight and checkpoint interval must be valid finite numbers."}, status=400)
     if load_weight < 0 or interval not in (10, 25, 50):
         return Response({"error": "Load must be non-negative; checkpoint interval must be 10, 25, or 50 miles."}, status=400)
 
@@ -107,5 +113,12 @@ def calculate_routes(request):
         })
     except ValueError as exc:
         return Response({"error": str(exc)}, status=400)
+    except (OverflowError, TypeError):
+        return Response({"error": "The trip details contain an invalid number or date. Please check your entries."}, status=400)
     except Exception as exc:
-        return Response({"error": "Unable to calculate routes right now.", "detail": str(exc)}, status=502)
+        # Keep provider diagnostics available to the frontend without exposing credentials.
+        return Response({
+            "error": "Unable to calculate routes right now.",
+            "detail": str(exc)[:500],
+            "hint": "Check the location, routing and weather provider availability, then retry."
+        }, status=502)
