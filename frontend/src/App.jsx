@@ -66,6 +66,24 @@ function MapView({ routes, selectedId }) {
   </MapContainer>;
 }
 
+function recommendationReason(route, allRoutes) {
+  const others = allRoutes.filter(item => item.route_id !== route.route_id);
+  if (!others.length) return "Only route returned by the routing provider.";
+  const metrics = [
+    { key: "severe_miles", label: "severe-risk miles" },
+    { key: "high_miles", label: "high-risk miles" },
+    { key: "average_risk_score", label: "average risk score" },
+    { key: "duration_hours", label: "estimated drive time" },
+  ];
+  for (const metric of metrics) {
+    const value = Number(route.summary?.[metric.key] ?? 0);
+    const bestOther = Math.min(...others.map(item => Number(item.summary?.[metric.key] ?? 0)));
+    if (value < bestOther) return `Recommended for the lowest ${metric.label} (${value}).`;
+    if (value > bestOther) return `Selected by the overall ranking of severe miles, high-risk miles, average risk, then drive time.`;
+  }
+  return "Routes are tied on the ranking metrics; this route is the provider's first option.";
+}
+
 function addDemoWeather(route) {
   const levels = ["Low", "Moderate", "High", "Severe", "No Travel"];
   const winds = [12, 30, 38, 48, 58];
@@ -97,8 +115,10 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [forecastHour, setForecastHour] = useState(0);
+  const [demoMode, setDemoMode] = useState(false);
+  const displayedRoutes = demoMode ? routes.map(addDemoWeather) : routes;
 
-  const selected = routes.find(route => route.route_id === selectedId);
+  const selected = displayedRoutes.find(route => route.route_id === selectedId);
   const visiblePoints = (selected?.checkpoints || []).filter(point => {
     const hours = (new Date(point.eta_utc).getTime() - new Date(selected?.checkpoints?.[0]?.eta_utc || point.eta_utc).getTime()) / 3600000;
     return hours <= forecastHour + 0.5;
@@ -147,10 +167,11 @@ export default function App() {
         <section className="results-head"><div><div className="eyebrow">02 / ROUTE ANALYSIS</div><h2>Available route options</h2><p className="muted">Showing {routes.length} route option(s) returned by the routing provider.</p></div></section>
         <div className="route-layout">
           <section className="route-list">
-            {routes.map(route => <button key={route.route_id} className={`route-card ${selectedId === route.route_id ? "active" : ""}`} onClick={() => { setSelectedId(route.route_id); setForecastHour(0); }}>
+            {displayedRoutes.map(route => <button key={route.route_id} className={`route-card ${selectedId === route.route_id ? "active" : ""}`} onClick={() => { setSelectedId(route.route_id); setForecastHour(0); }}>
               <div className="route-card-top"><strong>{route.name}</strong>{route.recommended && <span className="recommended">BEST MATCH</span>}</div>
               <div className="route-stats"><div><b>{route.distance_miles}</b><small>miles</small></div><div><b>{route.duration_hours}h</b><small>drive time</small></div><div><b>{route.summary.severe_miles}</b><small>severe miles</small></div></div>
               <div className="risk-line"><span className="risk-dot" style={{ background: riskColor[route.summary.no_travel ? "No Travel" : route.summary.severe_miles > 0 ? "Severe" : route.summary.high_miles > 0 ? "High" : "Low"] }} />{route.summary.no_travel ? "No Travel condition detected" : `${route.summary.high_miles} high-risk miles · ${route.summary.severe_miles} severe-risk miles`}</div>
+              {route.recommended && <p className="recommendation-reason">{recommendationReason(route, displayedRoutes)}</p>}
             </button>)}
           </section>
           <section className="panel map-panel"><div className="map-title"><div><span className="step">03</span><h2>Route weather map</h2></div><span className="muted">Select a route to inspect checkpoints</span></div><div className="demo-control"><button type="button" className="secondary-button" onClick={() => setDemoMode(value => !value)}>{demoMode ? "Show live forecast" : "Preview all risk colours"}</button>{demoMode && <p className="demo-note">DEMO MODE — simulated weather for visual demonstration only. Not a real forecast.</p>}</div><MapView routes={displayedRoutes} selectedId={selectedId} /><div className="legend">{Object.entries(riskColor).map(([name, color]) => <span key={name}><i style={{ background: color }} />{name}</span>)}</div></section>
