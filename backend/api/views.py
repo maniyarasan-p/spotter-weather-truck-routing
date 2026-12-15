@@ -1,5 +1,11 @@
+from datetime import datetime, timedelta, timezone
+
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
+
+from .risk import assess_checkpoint, summarize_route, recommend_route
+from .services import get_routes, get_weather, sample_route_coordinates
+
 
 @api_view(["GET"])
 def health(request):
@@ -8,3 +14,85 @@ def health(request):
         "service": "Spotter Weather-Aware Truck Routing API",
         "message": "Backend is running."
     })
+
+
+@api_view(["POST"])
+def calculate_routes(request):
+    origin = str(request.data.get("origin", "")).strip()
+    destination = str(request.data.get("destination", "")).strip()
+    departure_text = str(request.data.get("departure_datetime", "")).strip()
+    try:
+        load_weight = float(request.data.get("load_weight_lb", 0))
+        interval = float(request.data.get("checkpoint_interval_miles", 25))
+    except (TypeError, ValueError):
+        return Response({"error": "Load weight and checkpoint interval must be numbers."}, status=400)
+
+    if not origin or not destination or not departure_text:
+        return Response({"error": "Origin, destination, and departure date/time are required."}, status=400)
+    if load_weight < 0 or interval not in (10, 25, 50):
+        return Response({"error": "Load must be non-negative; checkpoint interval must be 10, 25, or 50 miles."}, status=400)
+
+    try:
+        departure = datetime.fromisoformat(departure_text.replace("Z", "+00:00"))
+        if departure.tzinfo is None:
+            departure = departure.replace(tzinfo=timezone.utc)
+        departure = departure.astimezone(timezone.utc)
+
+        provider_routes = get_routes(origin, destination)
+        route_results = []
+        for index, route in enumerate(provider_routes[:3]):
+            geometry = route.get("geometry", {}).get("coordinates", [])
+            distance_miles = float(route.get("distance", 0)) / 1609.344
+            duration_seconds = float(route.get("duration", 0))
+            duration_hours = duration_seconds / 3600
+            points = sample_route_coordinates(geometry, interval)
+            checkpoints = []
+
+            for point in points:
+                fraction = min(1.0, point["distance_miles"] / distance_miles) if distance_miles else 0
+                eta = departure + timedelta(seconds=duration_seconds * fraction)
+                weather = get_weather(point["coordinate"], eta)
+                risk = assess_checkpoint(weather, load_weight)
+                checkpoints.append({
+                    "distance_miles": point["distance_miles"],
+                    "segment_miles": point["segment_miles"],
+                    "coordinate": {"latitude": point["coordinate"][1], "longitude": point["coordinate"][0]},
+                    "eta_utc": eta.isoformat(),
+                    "weather": weather,
+                    **risk,
+                })
+
+            route_id = f"route-{index + 1}"
+            summary = summarize_route(checkpoints, distance_miles, duration_hours)
+            route_results.append({
+                "route_id": route_id,
+                "name": f"Route {index + 1}",
+                "distance_miles": round(distance_miles, 1),
+                "duration_hours": round(duration_hours, 2),
+                "geometry": geometry,
+                "checkpoints": checkpoints,
+                "summary": summary,
+            })
+
+        best_id = recommend_route([
+            {"route_id": route["route_id"], **route["summary"]}
+            for route in route_results
+        ])
+        for route in route_results:
+            route["recommended"] = route["route_id"] == best_id
+
+        return Response({
+            "origin": origin,
+            "destination": destination,
+            "departure_datetime_utc": departure.isoformat(),
+            "load_weight_lb": load_weight,
+            "checkpoint_interval_miles": interval,
+            "routes": route_results,
+            "recommended_route_id": best_id,
+            "route_count": len(route_results),
+            "notice": "The public routing service may return fewer than three alternatives. Forecast data is limited by the weather provider's available forecast horizon.",
+        })
+    except ValueError as exc:
+        return Response({"error": str(exc)}, status=400)
+    except Exception as exc:
+        return Response({"error": "Unable to calculate routes right now.", "detail": str(exc)}, status=502)
