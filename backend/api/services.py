@@ -9,6 +9,20 @@ GRAPHHOPPER_URL = "https://graphhopper.com/api/1/route"
 WEATHERAPI_URL = "https://api.weatherapi.com/v1/forecast.json"
 
 
+def _parse_provider_json(response, provider_name):
+    """Parse provider JSON and return a safe diagnostic if the provider sends HTML or empty data."""
+    try:
+        return response.json()
+    except ValueError:
+        content_type = response.headers.get("Content-Type", "unknown")
+        preview = " ".join(response.text.split())[:180]
+        raise RuntimeError(
+            f"{provider_name} returned an invalid or empty response "
+            f"(HTTP {response.status_code}, content type: {content_type}). "
+            f"Response preview: {preview or '[empty response]'}"
+        ) from None
+
+
 def geocode_place(place):
     response = requests.get(
         "https://nominatim.openstreetmap.org/search",
@@ -17,7 +31,7 @@ def geocode_place(place):
         timeout=20,
     )
     response.raise_for_status()
-    results = response.json()
+    results = _parse_provider_json(response, "Location search service")
     if not results:
         raise ValueError(f"Could not find location: {place}")
     return [float(results[0]["lon"]), float(results[0]["lat"])]
@@ -89,7 +103,7 @@ def get_routes(origin, destination):
         raise RuntimeError("Could not connect to the routing service. Please try again later.") from None
     if not response.ok:
         raise RuntimeError(f"Routing service request failed (HTTP {response.status_code}). Check the API key or service quota.")
-    payload = response.json()
+    payload = _parse_provider_json(response, "Routing service")
     if payload.get("message"):
         raise RuntimeError("Routing service could not calculate this journey. Check the locations and API plan.")
     paths = payload.get("paths", [])
