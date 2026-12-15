@@ -1,45 +1,87 @@
 # Spotter — Weather-Aware Truck Routing
 
-A React + Django web application prototype that compares driving routes using weather forecasts at route checkpoints.
+Spotter is a React + Django prototype that compares driving routes using forecast weather at checkpoints along each route. It helps a dispatcher review route distance, estimated travel time, weather hazards, truck-load restrictions, and a risk-based recommendation.
+
+## Live application
+
+- Frontend: https://spotter-weather-truck-routing-7vpl.onrender.com
+- Backend health check: https://spotter-weather-api-95sm.onrender.com/api/health/
 
 ## Features
+
 - Origin and destination geocoding with OpenStreetMap Nominatim.
-- Driving routes and GeoJSON geometry from the public OSRM routing service.
-- Weather forecast checkpoints from Open-Meteo.
+- Up to three alternative driving routes from GraphHopper (the provider may return fewer).
+- Hourly checkpoint forecasts from WeatherAPI.
 - Configurable checkpoint intervals: 10, 25, or 50 miles.
+- Estimated arrival time at each checkpoint.
 - Wind, rain, snow, and truck-load risk classification.
 - Route recommendation ordered by severe-risk miles, high-risk miles, average risk, then travel time.
-- React dashboard with Leaflet map, risk-coloured checkpoint markers, route cards, and a forecast timeline.
+- Interactive Leaflet map, risk-coloured route segments, checkpoint markers, route comparison cards, and a 0–48 hour forecast timeline.
+- A clearly labelled demo mode to preview all five risk colours using simulated weather. Demo values are not live forecasts.
+
+## Technology
+
+- Frontend: React 18, Vite, React Leaflet, Leaflet.
+- Backend: Python, Django, Django REST Framework.
+- Routing: GraphHopper.
+- Geocoding: OpenStreetMap Nominatim.
+- Weather: WeatherAPI.
+- Hosting: Render.
+- Automated checks: GitHub Actions (backend unit tests and frontend production build).
 
 ## Project structure
+
 ```
 backend/
   config/          Django project settings and URLs
-  api/              Route API, weather services, risk engine, tests
+  api/             Route API, external services, risk engine, tests
   requirements.txt
   manage.py
 frontend/
-  src/              React app and responsive styles
+  src/             React app and responsive styles
   package.json
-render.yaml         Render deployment blueprint
+render.yaml        Render deployment blueprint
+.github/workflows/ GitHub Actions checks
 ```
 
+## Required environment variables
+
+Set these on the backend service:
+
+- `GRAPHHOPPER_API_KEY` — API key for alternative route generation.
+- `WEATHERAPI_KEY` — API key for hourly weather forecasts.
+- `DJANGO_SECRET_KEY` — long, random Django secret.
+- `DEBUG=false`
+- `ALLOWED_HOSTS` — the deployed backend host (or `*` for a temporary prototype setup).
+- `CORS_ALLOW_ALL_ORIGINS=true` — prototype setting; production should restrict this to the frontend origin.
+
+Set this on the frontend build:
+
+- `VITE_API_BASE_URL` — base URL of the deployed Django API, for example `https://your-backend.onrender.com`.
+
+Never commit real API keys or secrets to the repository. Use the hosting provider's environment-variable settings.
+
 ## Run locally
+
 Requires Python 3.11+ and Node.js 18+.
 
 ### Backend
+
 ```bash
 cd backend
 python -m venv .venv
 # Activate the virtual environment, then:
 pip install -r requirements.txt
+# Set GRAPHHOPPER_API_KEY and WEATHERAPI_KEY in your environment.
 python manage.py runserver
 ```
 
-The API health check is `http://127.0.0.1:8000/api/health/`.
+Health check: `http://127.0.0.1:8000/api/health/`.
 
 ### Frontend
+
 In another terminal:
+
 ```bash
 cd frontend
 npm install
@@ -50,30 +92,84 @@ npm run dev
 Open the Vite URL shown in the terminal.
 
 ## Risk rules
-Wind: Low <25 mph; Moderate 25–34; High 35–44; Severe 45–54; No Travel >=55.
 
-Rain: Low <0.10 in/hr; Moderate 0.10–0.25; High 0.25–0.50; Severe 0.50–1.00; No Travel >1.00.
+Wind:
+- Low: below 25 mph
+- Moderate: 25–34 mph
+- High: 35–44 mph
+- Severe: 45–54 mph
+- No Travel: 55 mph or higher
 
-Snow: Low <0.5 in/hr; Moderate 0.5–1.0; High 1.0–2.0; Severe 2.0–3.0; No Travel >3.0.
+Rain:
+- Low: below 0.10 in/hr
+- Moderate: 0.10–0.24 in/hr
+- High: 0.25–0.49 in/hr
+- Severe: 0.50–1.00 in/hr
+- No Travel: above 1.00 in/hr
 
-Load overrides: wind >=55 mph means No Travel for any load; wind 45–54 mph with load >30,000 lb means No Travel; wind 35–44 mph with load >40,000 lb means Severe.
+Snow:
+- Low: below 0.5 in/hr
+- Moderate: 0.5–0.99 in/hr
+- High: 1.0–1.99 in/hr
+- Severe: 2.0–3.0 in/hr
+- No Travel: above 3.0 in/hr
+
+Truck-load overrides:
+- Wind at or above 55 mph means No Travel for every load.
+- Wind from 45 to below 55 mph with a load above 30,000 lb means No Travel.
+- Wind from 35 to below 45 mph with a load above 40,000 lb means Severe.
+
+The overall checkpoint risk is the highest level among wind, rain, snow, and any applicable load rule.
+
+## Route recommendation
+
+Routes are ranked in this order:
+
+1. Fewest severe-risk miles (including No Travel miles).
+2. Fewest high-risk miles.
+3. Lowest average risk score.
+4. Shortest estimated travel time.
+
+The application displays the recommendation reason on the best-match route card. A route provider may return fewer than three alternatives; the application does not invent missing routes.
 
 ## Important limitations
-- Public OSRM routing does not guarantee three alternatives; the API returns only routes actually provided.
-- Public geocoding, routing, and weather services have usage policies and rate limits. This prototype makes external API requests at calculation time.
-- Weather forecast availability is limited by Open-Meteo's forecast horizon. Long trips may require a forecast outside the provider's available range.
-- The displayed route risk is a planning aid, not a guarantee of road conditions or a substitute for official warnings.
-- Checkpoint weather is queried separately, so long routes with 10-mile sampling may take time and can hit provider limits.
 
-## Deployment
-The root `render.yaml` defines a Django web service and a static frontend service for Render. Review the environment variables and deployment logs after creating the services.
+- Forecasts are estimates and may not represent rapidly changing local conditions.
+- Public geocoding and external routing/weather services have usage policies, rate limits, and provider-specific coverage.
+- Weather forecasts are hourly; checkpoint conditions are matched to the closest available forecast hour.
+- Long trips or departures outside the provider's forecast horizon may not have usable forecast data.
+- The demo colour preview uses simulated weather only and must not be used for real trip decisions.
+- Spotter is a planning prototype, not a substitute for official road closures, weather alerts, or professional dispatch decisions.
 
 ## Tests
-Run risk engine unit tests:
+
+Backend risk engine tests:
+
 ```bash
 cd backend
-python -m unittest api.test_risk
+python -m unittest api.test_risk -v
 ```
 
+Frontend production build:
+
+```bash
+cd frontend
+npm install
+npm run build
+```
+
+Both checks also run in GitHub Actions on pushes and pull requests to `main`.
+
+## Assessment walkthrough
+
+For a short demonstration:
+1. Enter an origin, destination, departure date/time, load weight, and checkpoint interval.
+2. Calculate routes and compare distance, duration, and risk summaries.
+3. Select each available route and inspect its map and checkpoint forecast.
+4. Move the forecast timeline to inspect later checkpoints.
+5. Turn on the demo colour preview and explain that the conditions are simulated.
+6. Explain the risk thresholds and route recommendation order.
+
 ## License
+
 Educational assessment prototype.
