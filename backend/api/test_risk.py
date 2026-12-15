@@ -35,6 +35,18 @@ class WeatherRiskTests(unittest.TestCase):
         result = assess_checkpoint({"wind_mph": 46}, load_weight_lb=31000)
         self.assertEqual(result["risk_level"], "No Travel")
 
+    def test_very_high_wind_is_no_travel_for_any_load(self):
+        result = assess_checkpoint({"wind_mph": 55}, load_weight_lb=10000)
+        self.assertEqual(result["risk_level"], "No Travel")
+
+    def test_heavy_load_at_45_mph_is_no_travel(self):
+        result = assess_checkpoint({"wind_mph": 45}, load_weight_lb=45000)
+        self.assertEqual(result["risk_level"], "No Travel")
+
+    def test_heavy_load_at_35_mph_is_severe(self):
+        result = assess_checkpoint({"wind_mph": 35}, load_weight_lb=45000)
+        self.assertEqual(result["risk_level"], "Severe")
+
     def test_route_recommendation(self):
         routes = [
             {"route_id": "A", "severe_miles": 10, "high_miles": 5, "average_risk_score": 2, "duration_hours": 3},
