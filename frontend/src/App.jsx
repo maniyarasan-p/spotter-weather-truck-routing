@@ -59,7 +59,7 @@ export default function App() {
         body: JSON.stringify({ ...form, departure_datetime: new Date(form.departure_datetime).toISOString(), load_weight_lb: Number(form.load_weight_lb), checkpoint_interval_miles: Number(form.checkpoint_interval_miles) })
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Route calculation failed.");
+      if (!response.ok) throw new Error([data.error || "Route calculation failed.", data.detail ? `Backend detail: ${data.detail}` : ""].filter(Boolean).join(" — "));
       setRoutes(data.routes || []);
       setSelectedId(data.recommended_route_id || data.routes?.[0]?.route_id || "");
       if (!data.routes?.length) setError("No routes were returned by the routing provider.");
