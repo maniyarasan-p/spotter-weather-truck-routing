@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { MapContainer, TileLayer, Polyline, CircleMarker, Popup, useMap } from "react-leaflet";
 
 const API_BASE_VALUE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
@@ -116,6 +116,36 @@ export default function App() {
   const [error, setError] = useState("");
   const [forecastHour, setForecastHour] = useState(0);
   const [demoMode, setDemoMode] = useState(false);
+  const [backendStatus, setBackendStatus] = useState("checking");
+
+  useEffect(() => {
+    let active = true;
+    let timer;
+    const checkBackend = async () => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 25000);
+      try {
+        const response = await fetch(`${API_BASE}/api/health/`, {
+          method: "GET",
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const data = await response.json();
+        if (active) setBackendStatus(response.ok && data.status === "ok" ? "online" : "offline");
+      } catch {
+        if (active) setBackendStatus("offline");
+      } finally {
+        clearTimeout(timeout);
+      }
+    };
+    checkBackend();
+    timer = setInterval(checkBackend, 60000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
+
   const displayedRoutes = demoMode ? routes.map(addDemoWeather) : routes;
 
   const selected = displayedRoutes.find(route => route.route_id === selectedId);
@@ -153,7 +183,7 @@ export default function App() {
   }
 
   return <div className="app-shell">
-    <header className="topbar"><div className="brand-mark">S</div><div><div className="brand">SPOTTER</div><div className="tagline">WEATHER-AWARE TRUCK ROUTING</div></div><span className="live-label">ROUTE INTELLIGENCE</span></header>
+    <header className="topbar"><div className="brand-mark">S</div><div><div className="brand">SPOTTER</div><div className="tagline">WEATHER-AWARE TRUCK ROUTING</div></div><span className="live-label">ROUTE INTELLIGENCE</span><span title="Backend availability check; external routing and weather providers are checked when you calculate a trip." style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 7, fontSize: 11, fontWeight: 700, color: backendStatus === "online" ? "#16794b" : backendStatus === "offline" ? "#b42318" : "#64748b" }}><i style={{ width: 8, height: 8, borderRadius: "50%", background: backendStatus === "online" ? "#22a06b" : backendStatus === "offline" ? "#e05252" : "#d69e2e", display: "inline-block" }} />{backendStatus === "online" ? "BACKEND ONLINE" : backendStatus === "offline" ? "BACKEND UNAVAILABLE" : "CHECKING BACKEND"}</span></header>
     <main className="page">
       <section className="intro"><div className="eyebrow">SAFER JOURNEYS START HERE</div><h1>Plan routes around<br /><span>the weather.</span></h1><p>Compare driving routes, inspect forecast conditions at checkpoints, and identify weather risks before your truck departs.</p></section>
       <section className="planner panel">
