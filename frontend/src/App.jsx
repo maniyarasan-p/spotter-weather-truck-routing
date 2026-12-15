@@ -66,6 +66,30 @@ function MapView({ routes, selectedId }) {
   </MapContainer>;
 }
 
+function addDemoWeather(route) {
+  const levels = ["Low", "Moderate", "High", "Severe", "No Travel"];
+  const winds = [12, 30, 38, 48, 58];
+  const checkpoints = (route.checkpoints || []).map((point, index) => {
+    const levelIndex = index % levels.length;
+    return {
+      ...point,
+      risk_level: levels[levelIndex],
+      weather: { ...point.weather, wind_mph: winds[levelIndex], rain_in_per_hour: 0, snow_in_per_hour: 0 },
+    };
+  });
+  const countMiles = level => checkpoints.filter(point => point.risk_level === level).length * 10;
+  return {
+    ...route,
+    checkpoints,
+    summary: {
+      ...route.summary,
+      severe_miles: countMiles("Severe"),
+      high_miles: countMiles("High"),
+      no_travel: checkpoints.some(point => point.risk_level === "No Travel"),
+    },
+  };
+}
+
 export default function App() {
   const [form, setForm] = useState({ origin: "", destination: "", departure_datetime: "", load_weight_lb: "30000", checkpoint_interval_miles: "25" });
   const [routes, setRoutes] = useState([]);
@@ -84,7 +108,7 @@ export default function App() {
 
   async function submit(event) {
     event.preventDefault();
-    setLoading(true); setError(""); setRoutes([]); setSelectedId("");
+    setLoading(true); setError(""); setRoutes([]); setSelectedId(""); setDemoMode(false);
     try {
       const response = await fetch(`${API_BASE}/api/routes/`, {
         method: "POST",
@@ -129,7 +153,7 @@ export default function App() {
               <div className="risk-line"><span className="risk-dot" style={{ background: riskColor[route.summary.no_travel ? "No Travel" : route.summary.severe_miles > 0 ? "Severe" : route.summary.high_miles > 0 ? "High" : "Low"] }} />{route.summary.no_travel ? "No Travel condition detected" : `${route.summary.high_miles} high-risk miles · ${route.summary.severe_miles} severe-risk miles`}</div>
             </button>)}
           </section>
-          <section className="panel map-panel"><div className="map-title"><div><span className="step">03</span><h2>Route weather map</h2></div><span className="muted">Select a route to inspect checkpoints</span></div><MapView routes={routes} selectedId={selectedId} /><div className="legend">{Object.entries(riskColor).map(([name, color]) => <span key={name}><i style={{ background: color }} />{name}</span>)}</div></section>
+          <section className="panel map-panel"><div className="map-title"><div><span className="step">03</span><h2>Route weather map</h2></div><span className="muted">Select a route to inspect checkpoints</span></div><div className="demo-control"><button type="button" className="secondary-button" onClick={() => setDemoMode(value => !value)}>{demoMode ? "Show live forecast" : "Preview all risk colours"}</button>{demoMode && <p className="demo-note">DEMO MODE — simulated weather for visual demonstration only. Not a real forecast.</p>}</div><MapView routes={displayedRoutes} selectedId={selectedId} /><div className="legend">{Object.entries(riskColor).map(([name, color]) => <span key={name}><i style={{ background: color }} />{name}</span>)}</div></section>
         </div>
         {selected && <section className="panel checkpoint-panel"><div className="section-heading"><div><span className="step">04</span><h2>Checkpoint forecast</h2></div><strong>{selected.checkpoints.length} checkpoints</strong></div><label className="slider-label">Forecast timeline: first checkpoint to 48 hours <b>{forecastHour}h</b><input type="range" min="0" max="48" step="1" value={forecastHour} onChange={e => setForecastHour(Number(e.target.value))} /></label><div className="checkpoint-grid">{visiblePoints.map((point, i) => <article className="checkpoint" key={i}><div className="checkpoint-top"><b>Mile {point.distance_miles}</b><span className="risk-pill" style={{ background: riskColor[point.risk_level] }}>{point.risk_level}</span></div><small>{new Date(point.eta_utc).toLocaleString()}</small><div className="weather-values"><span>Wind <b>{point.weather.wind_mph.toFixed(1)} mph</b></span><span>Rain <b>{point.weather.rain_in_per_hour.toFixed(2)} in/h</b></span><span>Snow <b>{point.weather.snow_in_per_hour.toFixed(2)} in/h</b></span></div></article>)}</div>{visiblePoints.length === 0 && <p className="muted">No checkpoint falls within this selected time window.</p>}</section>}
       </>}
