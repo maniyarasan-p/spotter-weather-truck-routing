@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { MapContainer, TileLayer, Polyline, CircleMarker, Popup, useMap } from "react-leaflet";
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+const API_BASE_VALUE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+const API_BASE = /^https?:\\/\\//i.test(API_BASE_VALUE) ? API_BASE_VALUE.replace(/\\/$/, "") : `https://${API_BASE_VALUE}`;
 const riskColor = { Low: "#22a06b", Moderate: "#d69e2e", High: "#ed8936", Severe: "#e05252", "No Travel": "#8b1e3f" };
 
 function FitRoutes({ routes }) {
