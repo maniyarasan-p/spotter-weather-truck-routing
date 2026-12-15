@@ -1,10 +1,12 @@
 import math
+import os
 from datetime import datetime, timezone
 
 import requests
 
 HEADERS = {"User-Agent": "SpotterTruckRoutingAssessment/1.0 (educational project)"}
 OSRM_BASE = "https://router.project-osrm.org"
+WEATHERAPI_URL = "https://api.weatherapi.com/v1/forecast.json"
 
 
 def geocode_place(place):
@@ -77,56 +79,64 @@ def get_routes(origin, destination):
     return data["routes"]
 
 
-def _weather_from_hourly(hourly, arrival_datetime):
-    times = hourly.get("time", [])
-    if not times:
+def _weather_from_payload(payload, arrival_datetime):
+    hourly_records = [
+        hour
+        for day in payload.get("forecast", {}).get("forecastday", [])
+        for hour in day.get("hour", [])
+    ]
+    if not hourly_records:
         raise ValueError("Weather forecast is unavailable for this checkpoint.")
-    target = arrival_datetime.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:00")
-    index = min(range(len(times)), key=lambda i: abs(
-        datetime.fromisoformat(times[i]).replace(tzinfo=timezone.utc) - datetime.fromisoformat(target).replace(tzinfo=timezone.utc)
-    ))
-    # Open-Meteo precipitation and snowfall are mm and cm per hour respectively.
-    rain_mm = (hourly.get("rain") or hourly.get("precipitation") or [0])[index] or 0
-    snow_cm = (hourly.get("snowfall") or [0])[index] or 0
+
+    target_epoch = arrival_datetime.astimezone(timezone.utc).timestamp()
+    hour = min(hourly_records, key=lambda item: abs(float(item["time_epoch"]) - target_epoch))
+    forecast_time = datetime.fromtimestamp(int(hour["time_epoch"]), tz=timezone.utc)
+
+    # WeatherAPI reports precipitation in inches and snowfall in centimetres.
     return {
-        "wind_mph": float((hourly.get("wind_speed_10m") or [0])[index] or 0),
-        "rain_in_per_hour": float(rain_mm) / 25.4,
-        "snow_in_per_hour": float(snow_cm) / 2.54,
-        "forecast_time_utc": times[index],
+        "wind_mph": float(hour.get("wind_mph") or 0),
+        "rain_in_per_hour": float(hour.get("precip_in") or 0),
+        "snow_in_per_hour": float(hour.get("snow_cm") or 0) / 2.54,
+        "forecast_time_utc": forecast_time.isoformat(),
     }
 
 
 def get_weather_batch(coordinates, arrival_datetimes):
-    """Fetch forecasts for multiple checkpoints in one request per small batch."""
+    """Fetch hourly WeatherAPI forecasts for the supplied representative checkpoints."""
+    api_key = os.environ.get("WEATHERAPI_KEY")
+    if not api_key:
+        raise ValueError("Weather service is not configured. Add WEATHERAPI_KEY in the backend environment.")
+
+    if len(coordinates) != len(arrival_datetimes):
+        raise ValueError("Weather checkpoint coordinates and arrival times do not match.")
+
     results = []
-    batch_size = 20
-    for start in range(0, len(coordinates), batch_size):
-        batch_coordinates = coordinates[start:start + batch_size]
-        batch_times = arrival_datetimes[start:start + batch_size]
-        latitudes = ",".join(str(point[1]) for point in batch_coordinates)
-        longitudes = ",".join(str(point[0]) for point in batch_coordinates)
-        response = requests.get(
-            "https://api.open-meteo.com/v1/forecast",
-            params={
-                "latitude": latitudes,
-                "longitude": longitudes,
-                "hourly": "precipitation,rain,snowfall,wind_speed_10m",
-                "wind_speed_unit": "mph",
-                "forecast_days": 3,
-                "timezone": "UTC",
-            },
-            timeout=30,
-        )
-        response.raise_for_status()
+    for coordinate, arrival in zip(coordinates, arrival_datetimes):
+        try:
+            response = requests.get(
+                WEATHERAPI_URL,
+                params={
+                    "key": api_key,
+                    "q": f"{coordinate[1]},{coordinate[0]}",
+                    "days": 3,
+                    "aqi": "no",
+                    "alerts": "no",
+                },
+                timeout=25,
+            )
+        except requests.RequestException:
+            raise RuntimeError("Could not connect to the weather service. Please try again later.") from None
+
+        if not response.ok:
+            raise RuntimeError(f"Weather service request failed (HTTP {response.status_code}). Check the API key or service quota.")
+
         payload = response.json()
-        # Open-Meteo returns an object for one location and a list for multiple locations.
-        forecasts = payload if isinstance(payload, list) else [payload]
-        if len(forecasts) != len(batch_coordinates):
-            raise ValueError("Weather provider returned an unexpected number of checkpoint forecasts.")
-        results.extend(
-            _weather_from_hourly(forecast.get("hourly", {}), arrival)
-            for forecast, arrival in zip(forecasts, batch_times)
-        )
+        if payload.get("error"):
+            error_code = payload["error"].get("code", "unknown")
+            raise RuntimeError(f"Weather service rejected the request (provider code {error_code}). Check the API key and plan limits.")
+
+        results.append(_weather_from_payload(payload, arrival))
+
     return results
 
 
