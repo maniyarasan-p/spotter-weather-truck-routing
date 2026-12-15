@@ -158,28 +158,82 @@ export default function App() {
 
   async function submit(event) {
     event.preventDefault();
-    setLoading(true); setError(""); setRoutes([]); setSelectedId(""); setDemoMode(false);
+
+    const origin = form.origin.trim();
+    const destination = form.destination.trim();
+    const departure = new Date(form.departure_datetime);
+    const loadWeight = Number(form.load_weight_lb);
+    const interval = Number(form.checkpoint_interval_miles);
+
+    if (!origin || !destination) {
+      setError("Please enter both an origin and a destination.");
+      return;
+    }
+    if (origin.toLowerCase() === destination.toLowerCase()) {
+      setError("Origin and destination must be different.");
+      return;
+    }
+    if (!form.departure_datetime || Number.isNaN(departure.getTime())) {
+      setError("Please select a valid departure date and time.");
+      return;
+    }
+    if (!Number.isFinite(loadWeight) || loadWeight < 0) {
+      setError("Truck load must be a valid number greater than or equal to zero.");
+      return;
+    }
+    if (![10, 25, 50].includes(interval)) {
+      setError("Please choose a checkpoint interval of 10, 25, or 50 miles.");
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+    setRoutes([]);
+    setSelectedId("");
+    setDemoMode(false);
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 90000);
     try {
       const response = await fetch(`${API_BASE}/api/routes/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, departure_datetime: new Date(form.departure_datetime).toISOString(), load_weight_lb: Number(form.load_weight_lb), checkpoint_interval_miles: Number(form.checkpoint_interval_miles) })
+        signal: controller.signal,
+        body: JSON.stringify({
+          ...form,
+          origin,
+          destination,
+          departure_datetime: departure.toISOString(),
+          load_weight_lb: loadWeight,
+          checkpoint_interval_miles: interval,
+        }),
       });
       const responseText = await response.text();
       let data;
       try {
         data = responseText ? JSON.parse(responseText) : {};
       } catch {
-        const preview = responseText.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 180);
+        const preview = responseText.replace(/<[^>]*>/g, " ").replace(/\\s+/g, " ").trim().slice(0, 180);
         throw new Error(`Backend returned a non-JSON response (HTTP ${response.status}). ${preview || "The response was empty."}`);
       }
-      if (!response.ok) throw new Error([data.error || `Route calculation failed (HTTP ${response.status}).`, data.detail ? `Backend detail: ${data.detail}` : ""].filter(Boolean).join(" — "));
+      if (!response.ok) {
+        throw new Error([data.error || `Route calculation failed (HTTP ${response.status}).`, data.detail ? `Backend detail: ${data.detail}` : ""].filter(Boolean).join(" — "));
+      }
       setRoutes(data.routes || []);
       setSelectedId(data.recommended_route_id || data.routes?.[0]?.route_id || "");
       if (!data.routes?.length) setError("No routes were returned by the routing provider.");
     } catch (err) {
-      setError(`${err.message} Backend URL: ${API_BASE}. If this is a 5xx response, check the backend service logs in Render.`);
-    } finally { setLoading(false); }
+      if (err.name === "AbortError") {
+        setError("The request took longer than 90 seconds and was stopped. The free backend may be waking up, or a provider may be slow. Please try again.");
+      } else if (err instanceof TypeError) {
+        setError(`Could not connect to the backend. Check your internet connection and try again. Backend URL: ${API_BASE}`);
+      } else {
+        setError(`${err.message} Backend URL: ${API_BASE}. If this is a 5xx response, check the backend service logs in Render.`);
+      }
+    } finally {
+      clearTimeout(timeout);
+      setLoading(false);
+    }
   }
 
   return <div className="app-shell">
