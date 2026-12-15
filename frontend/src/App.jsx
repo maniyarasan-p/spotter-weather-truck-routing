@@ -14,6 +14,36 @@ function FitRoutes({ routes }) {
   return null;
 }
 
+function routeRiskSegments(route) {
+  const geometry = route.geometry || [];
+  const checkpoints = route.checkpoints || [];
+  if (geometry.length < 2) return [];
+  const milesBetween = (a, b) => {
+    const rad = value => value * Math.PI / 180;
+    const dLat = rad(b[1] - a[1]);
+    const dLon = rad(b[0] - a[0]);
+    const lat1 = rad(a[1]);
+    const lat2 = rad(b[1]);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+    return 3958.8 * 2 * Math.asin(Math.sqrt(h));
+  };
+  let travelled = 0;
+  return geometry.slice(1).map((point, index) => {
+    const previous = geometry[index];
+    const segmentMiles = milesBetween(previous, point);
+    const midpointMiles = travelled + segmentMiles / 2;
+    travelled += segmentMiles;
+    const nearest = checkpoints.reduce((best, item) =>
+      Math.abs(item.distance_miles - midpointMiles) < Math.abs(best.distance_miles - midpointMiles) ? item : best,
+      checkpoints[0] || { distance_miles: 0, risk_level: "Low" });
+    return {
+      positions: [[previous[1], previous[0]], [point[1], point[0]]],
+      color: riskColor[nearest.risk_level] || "#22a06b",
+      key: index,
+    };
+  });
+}
+
 function MapView({ routes, selectedId }) {
   const selected = routes.find(route => route.route_id === selectedId);
   const center = selected?.geometry?.length
@@ -22,9 +52,12 @@ function MapView({ routes, selectedId }) {
   return <MapContainer center={center} zoom={6} scrollWheelZoom className="map">
     <TileLayer attribution='&copy; OpenStreetMap contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
     <FitRoutes routes={routes} />
-    {routes.map(route => <Polyline key={route.route_id}
+    {routes.filter(route => route.route_id !== selectedId).map(route => <Polyline key={route.route_id}
       positions={(route.geometry || []).map(([lon, lat]) => [lat, lon])}
-      pathOptions={{ color: route.route_id === selectedId ? "#2563eb" : "#94a3b8", weight: route.route_id === selectedId ? 6 : 3, opacity: route.route_id === selectedId ? 0.95 : 0.55 }} />)}
+      pathOptions={{ color: "#94a3b8", weight: 3, opacity: 0.45 }} />)}
+    {selected && routeRiskSegments(selected).map(segment => <Polyline key={segment.key}
+      positions={segment.positions}
+      pathOptions={{ color: segment.color, weight: 6, opacity: 0.9 }} />)}
     {(selected?.checkpoints || []).map((point, i) => <CircleMarker key={i}
       center={[point.coordinate.latitude, point.coordinate.longitude]} radius={7}
       pathOptions={{ color: riskColor[point.risk_level] || "#64748b", fillColor: riskColor[point.risk_level] || "#64748b", fillOpacity: 0.9 }}>
