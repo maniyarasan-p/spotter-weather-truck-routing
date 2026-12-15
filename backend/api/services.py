@@ -24,17 +24,39 @@ def _parse_provider_json(response, provider_name):
 
 
 def geocode_place(place):
-    response = requests.get(
-        "https://nominatim.openstreetmap.org/search",
-        params={"q": place, "format": "jsonv2", "limit": 1},
-        headers=HEADERS,
-        timeout=20,
-    )
-    response.raise_for_status()
-    results = _parse_provider_json(response, "Location search service")
-    if not results:
+    """Geocode a place with GraphHopper, avoiding public Nominatim rate limits."""
+    api_key = os.environ.get("GRAPHHOPPER_API_KEY")
+    if not api_key:
+        raise ValueError("Location and routing service is not configured. Add GRAPHHOPPER_API_KEY in the backend environment.")
+
+    try:
+        response = requests.get(
+            "https://graphhopper.com/api/1/geocode",
+            params={"q": place, "limit": 1, "locale": "en", "key": api_key},
+            timeout=25,
+        )
+    except requests.RequestException:
+        raise RuntimeError("Could not connect to the location search service. Please try again later.") from None
+
+    if not response.ok:
+        raise RuntimeError(
+            f"Location search service request failed (HTTP {response.status_code}). "
+            "Check the GraphHopper API key and service quota."
+        )
+
+    payload = _parse_provider_json(response, "Location search service")
+    if payload.get("message"):
+        raise RuntimeError("Location search service could not find this place. Check the spelling and try again.")
+
+    hits = payload.get("hits", [])
+    if not hits:
         raise ValueError(f"Could not find location: {place}")
-    return [float(results[0]["lon"]), float(results[0]["lat"])]
+
+    point = hits[0].get("point", {})
+    if "lat" not in point or "lng" not in point:
+        raise RuntimeError("Location search service returned a result without coordinates.")
+
+    return [float(point["lng"]), float(point["lat"])]
 
 
 def haversine_miles(a, b):
