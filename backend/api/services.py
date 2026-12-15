@@ -69,7 +69,7 @@ def get_routes(origin, destination):
     url = f"{OSRM_BASE}/route/v1/driving/{start[0]},{start[1]};{end[0]},{end[1]}"
     response = requests.get(
         url,
-        params={"overview": "full", "geometries": "geojson", "alternatives": "true", "steps": "false"},
+        params={"overview": "full", "geometries": "geojson", "alternatives": 3, "steps": "false"},
         timeout=30,
     )
     response.raise_for_status()
