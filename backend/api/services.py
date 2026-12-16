@@ -1,5 +1,6 @@
 import math
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 import requests
@@ -33,7 +34,7 @@ def geocode_place(place):
         response = requests.get(
             "https://graphhopper.com/api/1/geocode",
             params={"q": place, "limit": 1, "locale": "en", "key": api_key},
-            timeout=25,
+            timeout=15,
         )
     except requests.RequestException:
         raise RuntimeError("Could not connect to the location search service. Please try again later.") from None
@@ -104,8 +105,12 @@ def get_routes(origin, destination):
     api_key = os.environ.get("GRAPHHOPPER_API_KEY")
     if not api_key:
         raise ValueError("Routing service is not configured. Add GRAPHHOPPER_API_KEY in the backend environment.")
-    start = geocode_place(origin)
-    end = geocode_place(destination)
+    # Geocode both endpoints concurrently to avoid stacking provider latency.
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        start_future = executor.submit(geocode_place, origin)
+        end_future = executor.submit(geocode_place, destination)
+        start = start_future.result()
+        end = end_future.result()
     params = [
         ("point", f"{start[1]},{start[0]}"),
         ("point", f"{end[1]},{end[0]}"),
@@ -120,7 +125,7 @@ def get_routes(origin, destination):
         ("key", api_key),
     ]
     try:
-        response = requests.get(GRAPHHOPPER_URL, params=params, timeout=45)
+        response = requests.get(GRAPHHOPPER_URL, params=params, timeout=30)
     except requests.RequestException:
         raise RuntimeError("Could not connect to the routing service. Please try again later.") from None
     if not response.ok:
@@ -168,7 +173,7 @@ def _weather_from_payload(payload, arrival_datetime):
 
 
 def get_weather_batch(coordinates, arrival_datetimes):
-    """Fetch hourly WeatherAPI forecasts for the supplied representative checkpoints."""
+    """Fetch representative forecasts concurrently while preserving checkpoint order."""
     api_key = os.environ.get("WEATHERAPI_KEY")
     if not api_key:
         raise ValueError("Weather service is not configured. Add WEATHERAPI_KEY in the backend environment.")
@@ -176,8 +181,8 @@ def get_weather_batch(coordinates, arrival_datetimes):
     if len(coordinates) != len(arrival_datetimes):
         raise ValueError("Weather checkpoint coordinates and arrival times do not match.")
 
-    results = []
-    for coordinate, arrival in zip(coordinates, arrival_datetimes):
+    def fetch_one(item):
+        coordinate, arrival = item
         try:
             response = requests.get(
                 WEATHERAPI_URL,
@@ -188,7 +193,7 @@ def get_weather_batch(coordinates, arrival_datetimes):
                     "aqi": "no",
                     "alerts": "no",
                 },
-                timeout=25,
+                timeout=15,
             )
         except requests.RequestException:
             raise RuntimeError("Could not connect to the weather service. Please try again later.") from None
@@ -196,14 +201,18 @@ def get_weather_batch(coordinates, arrival_datetimes):
         if not response.ok:
             raise RuntimeError(f"Weather service request failed (HTTP {response.status_code}). Check the API key or service quota.")
 
-        payload = response.json()
+        payload = _parse_provider_json(response, "Weather service")
         if payload.get("error"):
             error_code = payload["error"].get("code", "unknown")
             raise RuntimeError(f"Weather service rejected the request (provider code {error_code}). Check the API key and plan limits.")
 
-        results.append(_weather_from_payload(payload, arrival))
+        return _weather_from_payload(payload, arrival)
 
-    return results
+    items = list(zip(coordinates, arrival_datetimes))
+    if not items:
+        return []
+    with ThreadPoolExecutor(max_workers=min(3, len(items))) as executor:
+        return list(executor.map(fetch_one, items))
 
 
 def get_weather(coordinate, arrival_datetime):
