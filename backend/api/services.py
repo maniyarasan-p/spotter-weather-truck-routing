@@ -24,8 +24,38 @@ def _parse_provider_json(response, provider_name):
         ) from None
 
 
+def _geocode_hit_matches_query(place, hit):
+    """Reject fuzzy geocoder results that do not meaningfully match the entered place."""
+    aliases = {
+        "usa": "united states",
+        "us": "united states",
+        "uk": "united kingdom",
+        "england": "united kingdom",
+        "bangalore": "bengaluru",
+        "bombay": "mumbai",
+        "madras": "chennai",
+        "calcutta": "kolkata",
+    }
+    fields = ("name", "city", "state", "country", "countrycode", "district",
+              "county", "suburb", "street", "postcode", "osm_value")
+    candidate = " ".join(str(hit.get(field, "")) for field in fields).casefold()
+    candidate = " ".join(candidate.replace(",", " ").split())
+    # Each comma-separated part (for example, city and country) must match.
+    parts = [part.strip().casefold() for part in place.split(",") if part.strip()]
+    if not parts:
+        return False
+    for part in parts:
+        normalized = aliases.get(part, part)
+        tokens = [token for token in normalized.replace("-", " ").split() if len(token) >= 3]
+        if not tokens:
+            continue
+        if not any(token in candidate for token in tokens):
+            return False
+    return True
+
+
 def geocode_place(place):
-    """Geocode a place with GraphHopper, avoiding public Nominatim rate limits."""
+    """Geocode a place with GraphHopper and reject unrelated fuzzy matches."""
     api_key = os.environ.get("GRAPHHOPPER_API_KEY")
     if not api_key:
         raise ValueError("Location and routing service is not configured. Add GRAPHHOPPER_API_KEY in the backend environment.")
@@ -53,7 +83,13 @@ def geocode_place(place):
     if not hits:
         raise ValueError(f"Could not find location: {place}")
 
-    point = hits[0].get("point", {})
+    matching_hits = [hit for hit in hits if _geocode_hit_matches_query(place, hit)]
+    if not matching_hits:
+        raise ValueError(
+            f"Could not verify the location '{place}'. Check the spelling and include the city and country."
+        )
+
+    point = matching_hits[0].get("point", {})
     if "lat" not in point or "lng" not in point:
         raise RuntimeError("Location search service returned a result without coordinates.")
 
