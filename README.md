@@ -9,9 +9,9 @@ Spotter is a React + Django prototype that compares driving routes using forecas
 
 ## Features
 
-- Origin and destination geocoding with OpenStreetMap Nominatim.
+- Origin and destination geocoding with the GraphHopper Geocoding API, including checks to reject unrelated fuzzy matches.
 - Up to three alternative driving routes from GraphHopper (the provider may return fewer).
-- Hourly checkpoint forecasts from WeatherAPI.
+- Hourly forecasts from WeatherAPI, sampled at up to three representative points (start, midpoint, and end) per route to limit provider requests; each displayed checkpoint uses its nearest representative sample.
 - Configurable checkpoint intervals: 10, 25, or 50 miles.
 - Estimated arrival time at each checkpoint.
 - Wind, rain, snow, and truck-load risk classification.
@@ -24,7 +24,7 @@ Spotter is a React + Django prototype that compares driving routes using forecas
 - Frontend: React 18, Vite, React Leaflet, Leaflet.
 - Backend: Python, Django, Django REST Framework.
 - Routing: GraphHopper.
-- Geocoding: OpenStreetMap Nominatim.
+- Geocoding: GraphHopper Geocoding API.
 - Weather: WeatherAPI.
 - Hosting: Render.
 - Automated checks: GitHub Actions (backend unit tests and frontend production build).
@@ -132,11 +132,16 @@ Routes are ranked in this order:
 
 The application displays the recommendation reason on the best-match route card. A route provider may return fewer than three alternatives; the application does not invent missing routes.
 
+## Data handling and important limitations
+
+- The location validator checks geocoder result fields against the comma-separated parts of the entered place. Use clear inputs such as `Chennai, India` and `Bengaluru, India`; ambiguous abbreviations or misspellings may be rejected.
+- To reduce external API calls and response time, weather is fetched at up to three representative locations per route (start, midpoint, and end). The map and checkpoint list still show the selected route's sampled mile markers, but intermediate markers reuse the nearest representative forecast; they are not independent weather API observations.
+
 ## Important limitations
 
 - Forecasts are estimates and may not represent rapidly changing local conditions.
 - Public geocoding and external routing/weather services have usage policies, rate limits, and provider-specific coverage.
-- Weather forecasts are hourly; checkpoint conditions are matched to the closest available forecast hour.
+- Weather forecasts are hourly; the backend requests forecasts at up to three representative locations per route (start, midpoint, and end). Other displayed checkpoints reuse the geographically nearest representative sample. Each representative forecast is matched to the closest available forecast hour for its estimated arrival time.
 - Long trips or departures outside the provider's forecast horizon may not have usable forecast data.
 - The demo colour preview uses simulated weather only and must not be used for real trip decisions.
 - Spotter is a planning prototype, not a substitute for official road closures, weather alerts, or professional dispatch decisions.
