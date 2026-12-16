@@ -11,7 +11,7 @@ Show the application landing page.
 ## 0:40–1:30 — Trip inputs
 
 Point to the trip form and explain:
-- Origin and destination are geocoded using OpenStreetMap Nominatim.
+- Origin and destination are geocoded using the GraphHopper Geocoding API. The backend checks that the returned result matches the entered place.
 - Departure date and time are used to estimate checkpoint arrival times.
 - Truck load is entered in pounds and affects wind-risk rules.
 - Checkpoint interval can be set to 10, 25, or 50 miles.
@@ -35,7 +35,7 @@ Click a checkpoint marker and describe the popup:
 - Wind, rain, and snow forecast
 - Estimated arrival time
 
-Explain that the weather forecast is retrieved from WeatherAPI and matched to the estimated arrival time.
+Explain that WeatherAPI provides hourly forecasts. To limit API calls, the backend fetches weather at up to three representative points per route (start, midpoint, and end); each displayed checkpoint reuses the geographically nearest representative sample, matched to the closest forecast hour for that sample's estimated arrival time.
 
 ## 3:40–4:40 — Risk engine and load rules
 
@@ -73,7 +73,7 @@ Summarize the architecture:
 - React and Vite frontend.
 - Django REST API backend.
 - GraphHopper for alternative driving routes.
-- OpenStreetMap Nominatim for geocoding.
+- GraphHopper Geocoding API for geocoding.
 - WeatherAPI for hourly forecast data.
 - Leaflet for the interactive map.
 - Render for hosting.
@@ -83,6 +83,8 @@ Close:
 "Spotter brings route alternatives, checkpoint weather, truck-load risk rules, and risk-based route recommendations into one dashboard. Thank you."
 
 ## Recording checklist
+
+- Use clear location names with city and country (for example, `Chennai, India`). If a place cannot be verified by the geocoder, Spotter should reject it rather than silently routing to an unrelated match.
 
 - [ ] Open the live application before recording.
 - [ ] Use a journey that successfully returns routes.
